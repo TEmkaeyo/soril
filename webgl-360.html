@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>360° сансрын тайз</title>
+<meta name="claude:search" content="WebGL 3D тоглоомон хуудас: 360° орчин, хөдөлгөөнт робот ба дүрсүүд, камерын анимэйшн. Товчоор удирдаж, объект дээр дарж оноо авна.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#eef0ff;--ink:#1b1840;--btn:#fff;--on:#5b3df5}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#14112e;--ink:#eeeaff;--btn:#272252;--on:#7c62ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:16px}
+h1{margin:0 0 10px;font-size:26px}
+#frame{position:relative;border:6px solid var(--on);border-radius:18px;overflow:hidden;height:62vh;min-height:340px;background:#000}
+canvas{display:block;touch-action:none;cursor:grab}
+#score{position:absolute;top:10px;left:14px;color:#fff;font-weight:700;text-shadow:0 1px 4px #000;pointer-events:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.row b{width:100%}
+button,label{background:var(--btn);color:var(--ink);border:2px solid var(--on);border-radius:10px;padding:8px 13px;font:inherit;cursor:pointer}
+button.on{background:var(--on);color:#fff}
+input[type=file]{display:block;max-width:210px}
+</style>
+</head>
+<body>
+<main>
+<h1>360° сансрын тайз</h1>
+<div id="frame"><div id="score">Оноо: 0. Объект дээр дараарай</div></div>
+<div class="row" data-g="obj"><b>3D объект</b><button class="on" data-v="robot">Робот</button><button data-v="knot">Зангилаа</button><button data-v="planet">Гариг</button></div>
+<div class="row" data-g="anim"><b>Объектын анимэйшн</b><button class="on" data-v="spin">Эргэх</button><button data-v="jump">Үсрэх</button><button data-v="dance">Бүжиглэх</button><button data-v="stop">Зогсох</button></div>
+<div class="row" data-g="cam"><b>Камерын анимэйшн</b><button class="on" data-v="free">Чөлөөт</button><button data-v="orbit">Тойрох</button><button data-v="zoom">Ойртож холдох</button><button data-v="drone">Дрон нислэг</button></div>
+<div class="row" data-g="sky"><b>360° орчин</b><button class="on" data-v="space">Сансар</button><button data-v="sunset">Нар жаргах</button></div>
+<div class="row"><label>Өөрийн 360 зураг<input type="file" id="img" accept="image/*"></label><label>Өөрийн 3D загвар (.glb)<input type="file" id="glb" accept=".glb"></label><button id="party">Салют буудуулах</button></div>
+<p id="msg">Чирж эргэн тойрноо хараарай. Хулганы дугуйгаар ойртуулна.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+const $=s=>document.querySelector(s), frame=$('#frame'), msg=$('#msg');
+if(!window.THREE){msg.textContent='Three.js ачаалагдсангүй. Интернэтээ шалгаад дахин нээнэ үү.';throw 0}
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+frame.appendChild(R.domElement);
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(65,1,.1,1000);
+scene.add(new THREE.HemisphereLight(0xffffff,0x443366,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(4,6,3);scene.add(sun);
+
+/* 360° орчин: дотор талаас нь харах бөмбөрцөг */
+function makeSky(type){
+  const c=document.createElement('canvas');c.width=2048;c.height=1024;
+  const g=c.getContext('2d'),gr=g.createLinearGradient(0,0,0,1024);
+  const cols=type=='space'?['#05031a','#24125c','#05031a']:['#1d2b64','#ff9a6c','#2a1638'];
+  cols.forEach((k,i)=>gr.addColorStop(i/2,k));
+  g.fillStyle=gr;g.fillRect(0,0,2048,1024);
+  g.fillStyle='#fff';
+  for(let i=0;i<(type=='space'?1400:200);i++){const s=Math.random()*2.2;g.fillRect(Math.random()*2048,Math.random()*(type=='space'?1024:350),s,s)}
+  if(type=='sunset'){
+    g.fillStyle='#ffe08a';g.beginPath();g.arc(1536,460,60,0,7);g.fill();
+    g.fillStyle='#2a1638';g.beginPath();g.moveTo(0,1024);
+    for(let x=0;x<=2048;x+=64)g.lineTo(x,560+Math.sin(x*Math.PI/256)*35+Math.sin(x*Math.PI/128)*18);
+    g.lineTo(2048,1024);g.fill();
+  }
+  return new THREE.CanvasTexture(c);
+}
+const sg=new THREE.SphereGeometry(500,60,40);sg.scale(-1,1,1);
+const sky=new THREE.Mesh(sg,new THREE.MeshBasicMaterial({map:makeSky('space')}));scene.add(sky);
+function setSky(t){sky.material.map.dispose();sky.material.map=t;sky.material.needsUpdate=true}
+
+const floor=new THREE.Mesh(new THREE.CylinderGeometry(3,3.3,.3,48),new THREE.MeshStandardMaterial({color:0x5b3df5,metalness:.4,roughness:.4}));
+floor.position.y=-1.65;scene.add(floor);
+
+/* 3D объектууд */
+const mat=c=>new THREE.MeshStandardMaterial({color:c,metalness:.35,roughness:.35});
+function part(p,geo,c,x=0,y=0,z=0){const m=new THREE.Mesh(geo,mat(c));m.position.set(x,y,z);p.add(m);return m}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d), ball=r=>new THREE.SphereGeometry(r,32,20);
+let arms=[], ring=null;
+function robot(){
+  const g=new THREE.Group();
+  part(g,box(1.1,1.2,.7),0x25c2a0);
+  part(g,box(.8,.65,.7),0xffffff,0,1,0);
+  [-.18,.18].forEach(x=>part(g,ball(.09),0x1b1840,x,1.05,.36));
+  part(g,ball(.12),0xff4d8d,0,1.55,0);
+  arms=[-.75,.75].map(x=>{const a=new THREE.Group();a.position.set(x,.45,0);part(a,box(.25,1,.3),0xffc93c,0,-.4,0);g.add(a);return a});
+  [-.3,.3].forEach(x=>part(g,box(.32,.8,.4),0xffc93c,x,-1,0));
+  return g;
+}
+function knot(){const g=new THREE.Group();part(g,new THREE.TorusKnotGeometry(.8,.27,150,24),0xff4d8d);return g}
+function planet(){
+  const g=new THREE.Group();part(g,ball(.9),0xff8c42);
+  part(g,new THREE.TorusGeometry(1.45,.08,12,80),0xffe08a).rotation.x=1.9;
+  ring=part(g,ball(.22),0x9fe7ff);return g;
+}
+const makers={robot,knot,planet};
+const holder=new THREE.Group();scene.add(holder);
+let model;
+function setModel(m){
+  if(model){holder.remove(model);model.traverse(o=>{if(o.isMesh){o.geometry.dispose()}})}
+  model=m;holder.add(m);
+}
+setModel(robot());
+
+/* Салют */
+const bits=[];
+function burst(at){
+  for(let i=0;i<60;i++){
+    const m=part(scene,box(.08,.08,.08),new THREE.Color().setHSL(Math.random(),.9,.6),at.x,at.y,at.z);
+    m.userData={v:new THREE.Vector3(Math.random()-.5,Math.random(),Math.random()-.5).multiplyScalar(6),t:1.8};
+    bits.push(m);
+  }
+}
+
+/* Удирдлага */
+const state={obj:'robot',anim:'spin',cam:'free',sky:'space'};
+let yaw=0,pitch=.12,dist=6,drag=null,moved=0,score=0,t=0;
+function mark(g,v){document.querySelectorAll(`[data-g=${g}] button`).forEach(b=>b.classList.toggle('on',b.dataset.v==v));state[g]=v}
+document.querySelectorAll('[data-g] button').forEach(b=>b.onclick=()=>{
+  const g=b.parentElement.dataset.g,v=b.dataset.v;mark(g,v);
+  if(g=='obj')setModel(makers[v]());
+  if(g=='sky')setSky(makeSky(v));
+});
+$('#party').onclick=()=>burst(new THREE.Vector3(0,1,0));
+const el=R.domElement, ray=new THREE.Raycaster();
+el.onpointerdown=e=>{drag=[e.clientX,e.clientY];moved=0;el.setPointerCapture(e.pointerId)};
+el.onpointermove=e=>{
+  if(!drag)return;
+  const dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag=[e.clientX,e.clientY];moved+=Math.abs(dx)+Math.abs(dy);
+  if(moved>5){if(state.cam!='free')mark('cam','free');yaw-=dx*.006;pitch=Math.max(-.2,Math.min(1.2,pitch+dy*.005))}
+};
+el.onpointerup=e=>{
+  drag=null;if(moved>5)return;
+  const r=el.getBoundingClientRect();
+  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},cam);
+  const hit=ray.intersectObject(holder,true)[0];
+  if(hit){burst(hit.point);$('#score').textContent='Оноо: '+(++score);holder.position.x=(Math.random()-.5)*3}
+};
+el.onpointercancel=()=>drag=null;
+el.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(3,Math.min(12,dist+e.deltaY*.005))},{passive:false});
+
+/* Хэрэглэгчийн файл */
+$('#img').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{const im=new Image();
+    im.onload=()=>{const c=document.createElement('canvas');c.width=4096;c.height=2048;c.getContext('2d').drawImage(im,0,0,4096,2048);setSky(new THREE.CanvasTexture(c));mark('sky','')};
+    im.onerror=()=>msg.textContent='Зураг уншигдсангүй. JPG эсвэл PNG сонгоно уу.';
+    im.src=rd.result};
+  rd.readAsDataURL(f);
+};
+$('#glb').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const fail=()=>msg.textContent='Загвар уншигдсангүй. Шахаагүй .glb файл сонгоно уу.';
+  try{
+    window.createImageBitmap=undefined;
+    new THREE.GLTFLoader().parse(await f.arrayBuffer(),'',g=>{
+      const s=g.scene,b=new THREE.Box3().setFromObject(s),size=b.getSize(new THREE.Vector3());
+      const k=2.6/Math.max(size.x,size.y,size.z),c=b.getCenter(new THREE.Vector3());
+      s.scale.multiplyScalar(k);s.position.sub(c.multiplyScalar(k));
+      const w=new THREE.Group();w.add(s);setModel(w);mark('obj','');msg.textContent=f.name+' ачааллаа.';
+    },fail);
+  }catch(err){fail()}
+};
+
+function resize(){const w=frame.clientWidth,h=frame.clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+const clock=new THREE.Clock();
+R.setAnimationLoop(()=>{
+  const d=Math.min(clock.getDelta(),.05);t+=d;
+  const a=state.anim;
+  if(a!='stop'){
+    if(a=='spin')holder.rotation.y+=d;
+    holder.position.y=a=='jump'?Math.abs(Math.sin(t*4))*1.2:0;
+    holder.rotation.z=a=='dance'?Math.sin(t*6)*.25:0;
+    if(a=='dance')holder.rotation.y=Math.sin(t*3)*.8;
+    const s=a=='dance'?1+Math.sin(t*12)*.08:1;holder.scale.set(s,2-s,s);
+    arms.forEach((m,i)=>m.rotation.z=(i?1:-1)*(a=='dance'?1.6+Math.sin(t*8+i*3):.15));
+    if(ring)ring.position.set(Math.cos(t*2)*1.8,Math.sin(t*2)*.5,Math.sin(t*2)*1.8);
+  }
+  let y=yaw,p=pitch,r=dist;
+  if(state.cam=='orbit'){yaw+=d*.6;y=yaw}
+  if(state.cam=='zoom')r=6+Math.sin(t)*2.8;
+  if(state.cam=='drone'){yaw+=d*.9;y=yaw;p=.5+Math.sin(t*.8)*.45;r=7+Math.sin(t*1.3)*2.5}
+  const want=new THREE.Vector3(Math.sin(y)*Math.cos(p)*r,Math.sin(p)*r,Math.cos(y)*Math.cos(p)*r);
+  cam.position.lerp(want,drag?1:.08);cam.lookAt(0,0,0);
+  for(let i=bits.length-1;i>=0;i--){
+    const m=bits[i],u=m.userData;u.t-=d;u.v.y-=6*d;m.position.addScaledVector(u.v,d);m.rotation.x+=d*8;
+    if(u.t<0){scene.remove(m);m.geometry.dispose();m.material.dispose();bits.splice(i,1)}
+  }
+  R.render(scene,cam);
+});
+</script>
+</body>
+</html>
